@@ -46,11 +46,15 @@ export async function ensureCsrfToken(forceRefresh = false) {
   }
 
   const fetchPromise = (async () => {
-    const res = await fetch(apiUrl('/api/csrf-token'), {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-    });
+    const res = await fetchWithTimeoutAndRetry(
+      apiUrl('/api/csrf-token'),
+      {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      },
+      { canRetry: true }
+    );
     const { data, rawText } = await parseResponseBody(res);
     if (!res.ok) {
       throw new Error(

@@ -769,7 +769,12 @@ test('Vercel api/index.js handler routes rewritten POST/GET URLs and pre-parsed 
   const baseUrl = `http://127.0.0.1:${vercelSimServer.address().port}`;
 
   try {
-    const postRes = await fetch(`${baseUrl}/api/index.js?__nxgen_path=registrations`, {
+    const apiRootRes = await fetch(`${baseUrl}/api`);
+    assert.equal(apiRootRes.status, 200);
+    const apiRootJson = await apiRootRes.json();
+    assert.equal(apiRootJson.ok, true);
+
+    const postRes = await fetch(`${baseUrl}/api?__nxgen_path=registrations`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -785,7 +790,7 @@ test('Vercel api/index.js handler routes rewritten POST/GET URLs and pre-parsed 
     assert.equal(postJson.registration.rollNumber, '53');
     assert.equal(postJson.registration.branch, 'CSD');
 
-    const loginRes = await fetch(`${baseUrl}/api/index.js?__nxgen_path=admin/login`, {
+    const loginRes = await fetch(`${baseUrl}/api?__nxgen_path=admin/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -797,7 +802,7 @@ test('Vercel api/index.js handler routes rewritten POST/GET URLs and pre-parsed 
     const cookie = loginRes.headers.getSetCookie()[0].split(';')[0];
 
     const listRes = await fetch(
-      `${baseUrl}/api/index.js?__nxgen_path=admin/students&search=53&limit=10`,
+      `${baseUrl}/api?__nxgen_path=admin/students&search=53&limit=10`,
       { headers: { Cookie: cookie } }
     );
     assert.equal(listRes.status, 200);

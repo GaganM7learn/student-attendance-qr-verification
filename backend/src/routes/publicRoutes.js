@@ -22,7 +22,7 @@ export function createPublicRouter({ config, repo, caches = {} }) {
     caches.statusCache || createBoundedCache({ maxEntries: 10000, defaultTtlMs: 1500 });
   const statusCoalescer = createInFlightCoalescer();
 
-  router.get('/health', (_req, res) => {
+  function sendHealth(_req, res) {
     res.json({
       ok: true,
       service: 'nxgen-registration-backend',
@@ -31,7 +31,10 @@ export function createPublicRouter({ config, repo, caches = {} }) {
       supabaseConfigured: repo.isConfigured(),
       timestamp: new Date().toISOString(),
     });
-  });
+  }
+
+  router.get('/', sendHealth);
+  router.get('/health', sendHealth);
 
   router.get('/csrf-token', (req, res) => {
     const csrfToken = issueCsrfToken(req, res, config);

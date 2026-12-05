@@ -1,9 +1,26 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
 import { createApp } from './src/app.js';
 import { loadConfig } from './src/config/env.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const config = loadConfig();
-const { app, sseHub } = createApp({ config, serveStatic: true });
+
+function attachStaticFrontend(app) {
+  const distDir = path.resolve(__dirname, '..', 'frontend', 'dist');
+  const indexHtml = path.join(distDir, 'index.html');
+  if (fs.existsSync(indexHtml)) {
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (_req, res) => {
+      res.sendFile(indexHtml);
+    });
+  }
+}
+
+const { app, sseHub } = createApp({ config, attachStatic: attachStaticFrontend });
 
 const server = http.createServer(app);
 

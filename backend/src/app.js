@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -13,13 +10,11 @@ import { createAdminRouter } from './routes/adminRoutes.js';
 import { createSseHub } from './services/sseHub.js';
 import { createBoundedCache } from './utils/memoryCache.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
 export function createApp({
   config = loadConfig(),
   repo = null,
   sseHub = createSseHub(),
-  serveStatic = false,
+  attachStatic = null,
 } = {}) {
   const resolvedRepo =
     repo ||
@@ -48,7 +43,7 @@ export function createApp({
           return callback(null, false);
         },
         credentials: true,
-        methods: ['GET', 'POST', 'OPTIONS'],
+        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
         allowedHeaders: ['Content-Type', 'X-CSRF-Token'],
       })
     );
@@ -57,7 +52,7 @@ export function createApp({
   app.use(express.json({ limit: '2mb' }));
 
   const caches = {
-    statusCache: createBoundedCache({ maxEntries: 10000, defaultTtlMs: 1500 }),
+    statusCache: createBoundedCache({ maxEntries: 10000, defaultTtlMs: 2500 }),
     dashboardCache: createBoundedCache({ maxEntries: 300, defaultTtlMs: 1500 }),
     exportCache: createBoundedCache({ maxEntries: 8, defaultTtlMs: 3000 }),
     qrCache: createBoundedCache({ maxEntries: 20, defaultTtlMs: 30000 }),
@@ -70,15 +65,8 @@ export function createApp({
     res.status(404).json({ error: 'API route not found.', code: 'NOT_FOUND' });
   });
 
-  if (serveStatic) {
-    const distDir = path.resolve(__dirname, '..', '..', 'frontend', 'dist');
-    const indexHtml = path.join(distDir, 'index.html');
-    if (fs.existsSync(indexHtml)) {
-      app.use(express.static(distDir, { index: false }));
-      app.get('*', (_req, res) => {
-        res.sendFile(indexHtml);
-      });
-    }
+  if (typeof attachStatic === 'function') {
+    attachStatic(app);
   }
 
   app.use(errorHandler(config.isProd));

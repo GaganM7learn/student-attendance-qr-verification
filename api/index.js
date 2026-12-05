@@ -8,18 +8,23 @@ export function createVercelHandler({ app: customApp } = {}) {
     let targetApp = customApp;
     if (!targetApp) {
       if (!cachedApp) {
-        cachedApp = createApp({ config: loadConfig(), serveStatic: false }).app;
+        cachedApp = createApp({ config: loadConfig() }).app;
       }
       targetApp = cachedApp;
     }
 
     if (typeof req.url === 'string') {
       const parsed = new URL(req.url, 'http://localhost');
-      if (parsed.searchParams.has('__nxgen_path')) {
-        const subPath = parsed.searchParams.get('__nxgen_path') || '';
+      const querySubPath = parsed.searchParams.has('__nxgen_path')
+        ? parsed.searchParams.get('__nxgen_path')
+        : typeof req.query?.__nxgen_path === 'string'
+          ? req.query.__nxgen_path
+          : null;
+
+      if (querySubPath !== null) {
         parsed.searchParams.delete('__nxgen_path');
         const qs = parsed.searchParams.toString();
-        const cleanSubPath = subPath.replace(/^\/+/, '');
+        const cleanSubPath = String(querySubPath).replace(/^\/+/, '');
         req.url = cleanSubPath
           ? `/api/${cleanSubPath}${qs ? `?${qs}` : ''}`
           : `/api${qs ? `?${qs}` : ''}`;
