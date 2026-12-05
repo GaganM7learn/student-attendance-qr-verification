@@ -20,6 +20,7 @@ export default function StudentQRScanner({ pendingCount = 0, onStudentAccepted }
   const streamRef = useRef(null);
   const rafRef = useRef(null);
   const lastScanCheckRef = useRef(0);
+  const verifyingRef = useRef(false);
   const fileInputRef = useRef(null);
 
   const [cameraActive, setCameraActive] = useState(false);
@@ -54,6 +55,8 @@ export default function StudentQRScanner({ pendingCount = 0, onStudentAccepted }
 
   const handleDecodedPayload = useCallback(
     async (qrText) => {
+      if (verifyingRef.current) return;
+      verifyingRef.current = true;
       stopCamera();
       setError('');
       setAcceptedBanner(null);
@@ -65,6 +68,7 @@ export default function StudentQRScanner({ pendingCount = 0, onStudentAccepted }
         setScannedPass(null);
         setError(err.message || 'Invalid or unrecognized QR code.');
       } finally {
+        verifyingRef.current = false;
         setVerifying(false);
       }
     },

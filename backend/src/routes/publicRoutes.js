@@ -7,6 +7,7 @@ import {
   generatePassToken,
   generateQrDataUrl,
 } from '../services/qrService.js';
+import { createBoundedCache, createInFlightCoalescer } from '../utils/memoryCache.js';
 
 export function isPassExpired(pass) {
   if (!pass) return false;
@@ -15,8 +16,11 @@ export function isPassExpired(pass) {
   return new Date(pass.expires_at).getTime() <= Date.now();
 }
 
-export function createPublicRouter({ config, repo }) {
+export function createPublicRouter({ config, repo, caches = {} }) {
   const router = express.Router();
+  const statusCache =
+    caches.statusCache || createBoundedCache({ maxEntries: 10000, defaultTtlMs: 1500 });
+  const statusCoalescer = createInFlightCoalescer();
 
   router.get('/health', (_req, res) => {
     res.json({
@@ -61,6 +65,8 @@ export function createPublicRouter({ config, repo }) {
         expiresAt,
       });
 
+      statusCache.set(passToken, { status: 'pending', serialNumber: null }, 2500);
+
       const qrPayload = buildStudentQrPayload(passToken, config.qrSigningSecret);
       const qrDataUrl = await generateQrDataUrl(qrPayload);
 
@@ -82,15 +88,29 @@ export function createPublicRouter({ config, repo }) {
         throw new AppError(400, 'Invalid registration pass token.', { code: 'INVALID_TOKEN' });
       }
 
-      const pass = await repo.getPendingPassByToken(passToken);
-      if (!pass) {
-        throw new AppError(404, 'Registration pass not found.', { code: 'NOT_FOUND' });
+      const cached = statusCache.get(passToken);
+      if (cached) {
+        return res.json(cached);
       }
 
-      return res.json({
-        status: isPassExpired(pass) ? 'expired' : pass.status,
-        serialNumber: pass.serial_number ?? null,
+      const payload = await statusCoalescer.run(passToken, async () => {
+        const pass = await repo.getPendingPassByToken(passToken);
+        if (!pass) {
+          throw new AppError(404, 'Registration pass not found.', { code: 'NOT_FOUND' });
+        }
+
+        const effectiveStatus = isPassExpired(pass) ? 'expired' : pass.status;
+        const result = {
+          status: effectiveStatus,
+          serialNumber: pass.serial_number ?? null,
+        };
+        // Cache final statuses longer; keep pending brief so host scan reflects promptly
+        const ttl = effectiveStatus === 'pending' ? 2500 : 60000;
+        statusCache.set(passToken, result, ttl);
+        return result;
       });
+
+      return res.json(payload);
     })
   );
 

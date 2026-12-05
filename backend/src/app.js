@@ -11,6 +11,7 @@ import { errorHandler } from './middleware/security.js';
 import { createPublicRouter } from './routes/publicRoutes.js';
 import { createAdminRouter } from './routes/adminRoutes.js';
 import { createSseHub } from './services/sseHub.js';
+import { createBoundedCache } from './utils/memoryCache.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -55,8 +56,15 @@ export function createApp({
 
   app.use(express.json({ limit: '2mb' }));
 
-  app.use('/api', createPublicRouter({ config, repo: resolvedRepo }));
-  app.use('/api/admin', createAdminRouter({ config, repo: resolvedRepo, sseHub }));
+  const caches = {
+    statusCache: createBoundedCache({ maxEntries: 10000, defaultTtlMs: 1500 }),
+    dashboardCache: createBoundedCache({ maxEntries: 300, defaultTtlMs: 1500 }),
+    exportCache: createBoundedCache({ maxEntries: 8, defaultTtlMs: 3000 }),
+    qrCache: createBoundedCache({ maxEntries: 20, defaultTtlMs: 30000 }),
+  };
+
+  app.use('/api', createPublicRouter({ config, repo: resolvedRepo, caches }));
+  app.use('/api/admin', createAdminRouter({ config, repo: resolvedRepo, sseHub, caches }));
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API route not found.', code: 'NOT_FOUND' });

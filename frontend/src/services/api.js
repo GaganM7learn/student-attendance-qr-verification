@@ -92,6 +92,44 @@ function isCsrfRejection(status, code, message) {
   );
 }
 
+async function fetchWithTimeoutAndRetry(url, fetchOptions, { timeoutMs = 25000, canRetry = false } = {}) {
+  const maxAttempts = canRetry ? 2 : 1;
+  let lastErr;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = typeof AbortController !== 'undefined' && !fetchOptions.signal
+      ? new AbortController()
+      : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+    try {
+      const response = await fetch(url, {
+        ...fetchOptions,
+        signal: fetchOptions.signal || controller?.signal,
+      });
+      if (timer) clearTimeout(timer);
+
+      if (canRetry && attempt < maxAttempts && [502, 503, 504].includes(response.status)) {
+        await new Promise((r) => setTimeout(r, 250 + Math.floor(Math.random() * 250)));
+        continue;
+      }
+      return response;
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      lastErr = err?.name === 'AbortError'
+        ? new Error('Request timed out due to slow network. Please retry.')
+        : err;
+      if (canRetry && attempt < maxAttempts && err?.name !== 'AbortError') {
+        await new Promise((r) => setTimeout(r, 250 + Math.floor(Math.random() * 250)));
+        continue;
+      }
+      throw lastErr;
+    }
+  }
+
+  throw lastErr;
+}
+
 async function request(path, options = {}) {
   const {
     csrf = false,
@@ -115,13 +153,17 @@ async function request(path, options = {}) {
     }
   }
 
-  const response = await fetch(apiUrl(path), {
-    ...fetchOptions,
-    method,
-    headers,
-    credentials: 'include',
-    cache: fetchOptions.cache || 'no-store',
-  });
+  const response = await fetchWithTimeoutAndRetry(
+    apiUrl(path),
+    {
+      ...fetchOptions,
+      method,
+      headers,
+      credentials: 'include',
+      cache: fetchOptions.cache || 'no-store',
+    },
+    { canRetry: method === 'GET' || method === 'HEAD' }
+  );
 
   if (responseType === 'blob') {
     if (!response.ok) {

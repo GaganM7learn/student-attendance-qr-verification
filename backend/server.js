@@ -12,7 +12,7 @@ server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 server.requestTimeout = 30000;
 
-server.listen(config.port, () => {
+server.listen({ port: config.port, backlog: 4096 }, () => {
   console.log(`[Nxgen Backend] Listening on http://localhost:${config.port}`);
   if (config.useLocalDevDb) {
     console.log('[Nxgen Backend] Storage Mode: Local Preview Store (backend/.local-preview-data.json)');

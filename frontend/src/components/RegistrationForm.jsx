@@ -41,35 +41,61 @@ export default function RegistrationForm() {
     }
 
     let cancelled = false;
+    let inFlight = false;
+    let timer = null;
+    let delayMs = 3000;
+
+    function scheduleNext(ms) {
+      if (cancelled) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(checkStatus, ms);
+    }
+
     async function checkStatus() {
-      if (document.hidden) return;
+      if (cancelled || document.hidden || inFlight) {
+        scheduleNext(delayMs);
+        return;
+      }
+      inFlight = true;
       try {
         const res = await api.getPassStatus(submittedPass.passToken);
         if (cancelled || !res) return;
+        delayMs = 3000;
         if (res.status === 'accepted') {
           setPassStatus('accepted');
           setAcceptedSerial(res.serialNumber || null);
-        } else if (res.status === 'rejected') {
+          return;
+        }
+        if (res.status === 'rejected') {
           setPassStatus('rejected');
-        } else if (res.status === 'expired') {
+          return;
+        }
+        if (res.status === 'expired') {
           setPassStatus('expired');
+          return;
         }
       } catch (_) {
-        // Silent retry on next poll tick
+        delayMs = Math.min(delayMs * 2, 12000);
+      } finally {
+        inFlight = false;
+        if (!cancelled) {
+          scheduleNext(delayMs);
+        }
       }
     }
 
     const handleVisibilityChange = () => {
-      if (!document.hidden) {
+      if (!document.hidden && !inFlight) {
+        delayMs = 3000;
         checkStatus();
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    const timer = setInterval(checkStatus, 3000);
+    scheduleNext(3000);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer) clearTimeout(timer);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [submittedPass, passStatus]);

@@ -264,7 +264,7 @@ async function startTestServer() {
   const { app, sseHub } = createApp({ config, repo });
   const server = http.createServer(app);
 
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => server.listen({ port: 0, host: '127.0.0.1', backlog: 4096 }, resolve));
   const addr = server.address();
   const baseUrl = `http://127.0.0.1:${addr.port}`;
 
@@ -806,5 +806,100 @@ test('Vercel api/index.js handler routes rewritten POST/GET URLs and pre-parsed 
   } finally {
     sseHub.closeAll();
     await new Promise((resolve) => vercelSimServer.close(resolve));
+  }
+});
+
+test('Sustains 1,000 continuous concurrent user requests with coalescing, immediate cache invalidation, and zero failures', async () => {
+  const srv = await startTestServer();
+  try {
+    let statusDbReads = 0;
+    let exportDbReads = 0;
+    const origGetPass = srv.repo.getPendingPassByToken.bind(srv.repo);
+    const origExport = srv.repo.fetchAllStudentsForExport.bind(srv.repo);
+    srv.repo.getPendingPassByToken = async (tok) => {
+      statusDbReads += 1;
+      return origGetPass(tok);
+    };
+    srv.repo.fetchAllStudentsForExport = async () => {
+      exportDbReads += 1;
+      return origExport();
+    };
+
+    const host = new TestClient(srv.baseUrl);
+    await host.login('host1@nxgen.edu', 'NxgenHost01@2026');
+
+    // Simulate 1,000 simultaneous student submissions (100 concurrent x 10 continuous waves)
+    const tokens = [];
+    for (let wave = 0; wave < 10; wave += 1) {
+      const waveRes = await Promise.all(
+        Array.from({ length: 100 }, (_, i) =>
+          fetch(`${srv.baseUrl}/api/registrations`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fullName: `Load User ${wave}-${i}`,
+              rollNumber: '53',
+              email: 'load@nxgen.edu',
+              section: 'A',
+              branch: 'CSE',
+            }),
+          }).then(async (r) => ({ status: r.status, data: await r.json() }))
+        )
+      );
+      for (const res of waveRes) {
+        assert.equal(res.status, 201);
+        tokens.push(res.data.passToken);
+      }
+    }
+    assert.equal(tokens.length, 1000);
+
+    // Simulate 1,000 continuous status polls (4 rounds x 250 recent tokens) -> coalesced/cached DB reads
+    const recentTokens = tokens.slice(-250);
+    const statusPolls = [];
+    for (let round = 0; round < 4; round += 1) {
+      const chunk = await Promise.all(
+        recentTokens.map((tok) =>
+          fetch(`${srv.baseUrl}/api/registrations/status/${tok}`).then(async (r) => {
+            assert.equal(r.status, 200);
+            return r.json();
+          })
+        )
+      );
+      statusPolls.push(...chunk);
+    }
+    assert.equal(statusPolls.length, 1000);
+    // 1,000 status polls hit DB at most once per token (<= 250 reads, 0 if cache still warm)
+    assert.ok(statusDbReads <= 250, `Expected coalesced/cached DB reads <= 250, got ${statusDbReads}`);
+
+    // Host accepts one pass -> status cache immediately updates to accepted without waiting for TTL
+    const targetToken = tokens[0];
+    const acceptRes = await host.request('/api/admin/scan/accept', {
+      method: 'POST',
+      body: { passToken: targetToken },
+    });
+    assert.equal(acceptRes.status, 200);
+
+    const updatedStatus = await fetch(
+      `${srv.baseUrl}/api/registrations/status/${targetToken}`
+    ).then((r) => r.json());
+    assert.equal(updatedStatus.status, 'accepted');
+    assert.equal(updatedStatus.serialNumber, 1);
+
+    // 30 hosts simultaneously trigger Excel download -> coalesced into a single export build
+    const cookieStr = host.cookieHeader();
+    const downloads = await Promise.all(
+      Array.from({ length: 30 }, () =>
+        fetch(`${srv.baseUrl}/api/admin/excel/download`, {
+          headers: { Cookie: cookieStr },
+        })
+      )
+    );
+    for (const d of downloads) {
+      assert.equal(d.status, 200);
+      await d.arrayBuffer();
+    }
+    assert.equal(exportDbReads, 1);
+  } finally {
+    await srv.close();
   }
 });

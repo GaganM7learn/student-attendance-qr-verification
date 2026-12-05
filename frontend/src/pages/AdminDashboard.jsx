@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileCheck2, AlertTriangle, Sparkles } from 'lucide-react';
 import AnimatedBackground from '../components/AnimatedBackground';
@@ -17,7 +17,7 @@ function downloadBlob(blob, filename) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export default function AdminDashboard({ admin, onSessionInvalid, onLogoutSuccess }) {
@@ -109,22 +109,32 @@ export default function AdminDashboard({ admin, onSessionInvalid, onLogoutSucces
     [debouncedSearch, branch, section, sortBy, sortOrder, page, limit, navigate, onSessionInvalid]
   );
 
+  const fetchDashboardRef = useRef(fetchDashboard);
+  useEffect(() => {
+    fetchDashboardRef.current = fetchDashboard;
+  }, [fetchDashboard]);
+
   useEffect(() => {
     fetchDashboard();
   }, [fetchDashboard]);
 
-  // Real-time Server-Sent Events with 300ms coalescing & polling fallback for serverless hosts
+  // Real-time Server-Sent Events with 300ms coalescing & polling fallback (stable across filter/search changes)
   useEffect(() => {
     let eventSource = null;
     let pollTimer = null;
     let coalesceTimer = null;
+    let pollInFlight = false;
     let errorCount = 0;
 
     function startFallbackPolling() {
       if (!pollTimer) {
-        pollTimer = setInterval(() => {
-          if (!document.hidden) {
-            fetchDashboard({ silent: true });
+        pollTimer = setInterval(async () => {
+          if (document.hidden || pollInFlight) return;
+          pollInFlight = true;
+          try {
+            await fetchDashboardRef.current({ silent: true });
+          } finally {
+            pollInFlight = false;
           }
         }, 15000);
       }
@@ -143,7 +153,7 @@ export default function AdminDashboard({ admin, onSessionInvalid, onLogoutSucces
       eventSource.addEventListener('student_registered', () => {
         if (coalesceTimer) clearTimeout(coalesceTimer);
         coalesceTimer = setTimeout(() => {
-          fetchDashboard({ silent: true });
+          fetchDashboardRef.current({ silent: true });
           showToast('New student accepted — records and 1.xlsx updated!');
         }, 300);
       });
@@ -173,7 +183,7 @@ export default function AdminDashboard({ admin, onSessionInvalid, onLogoutSucces
       }
       setLiveConnected(false);
     };
-  }, [fetchDashboard]);
+  }, []);
 
   function handleBranchChange(value) {
     setBranch(value);

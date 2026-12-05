@@ -1,6 +1,11 @@
 import { createClient } from '@supabase/supabase-js';
 
-const RETRYABLE_STATUSES = new Set([502, 503, 504, 520, 522, 524]);
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504, 520, 522, 524]);
+
+function jitterDelay(attempt) {
+  const base = 100 * attempt;
+  return base + Math.floor(Math.random() * 80);
+}
 
 async function resilientFetch(url, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
@@ -10,7 +15,7 @@ async function resilientFetch(url, options = {}) {
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    const timeoutId = setTimeout(() => controller.abort(), 12000);
 
     try {
       const response = await fetch(url, {
@@ -21,7 +26,7 @@ async function resilientFetch(url, options = {}) {
       clearTimeout(timeoutId);
 
       if (canRetry && RETRYABLE_STATUSES.has(response.status) && attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 120 * attempt));
+        await new Promise((r) => setTimeout(r, jitterDelay(attempt)));
         continue;
       }
 
@@ -29,8 +34,8 @@ async function resilientFetch(url, options = {}) {
     } catch (err) {
       clearTimeout(timeoutId);
       lastError = err;
-      if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 120 * attempt));
+      if (canRetry && attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, jitterDelay(attempt)));
         continue;
       }
       throw lastError;

@@ -16,6 +16,7 @@ import {
   parseAndVerifyStudentQrPayload,
 } from '../services/qrService.js';
 import { validateHttpUrl } from '../services/validation.js';
+import { createBoundedCache, createInFlightCoalescer } from '../utils/memoryCache.js';
 import { isPassExpired } from './publicRoutes.js';
 
 const PORTAL_URL_SETTING_KEY = 'public_user_url';
@@ -103,10 +104,23 @@ function extractPassToken(rawPassToken, qrSecret) {
   return /^[A-Za-z0-9_-]{10,128}$/.test(trimmed) ? trimmed : '';
 }
 
-export function createAdminRouter({ config, repo, sseHub }) {
+export function createAdminRouter({ config, repo, sseHub, caches = {} }) {
   const router = express.Router();
   const csrfCheck = requireCsrf(config);
   const authCheck = requireHostAuth(config);
+
+  const statusCache =
+    caches.statusCache || createBoundedCache({ maxEntries: 10000, defaultTtlMs: 1500 });
+  const dashboardCache =
+    caches.dashboardCache || createBoundedCache({ maxEntries: 300, defaultTtlMs: 1500 });
+  const exportCache =
+    caches.exportCache || createBoundedCache({ maxEntries: 8, defaultTtlMs: 3000 });
+  const qrCache =
+    caches.qrCache || createBoundedCache({ maxEntries: 20, defaultTtlMs: 30000 });
+
+  const dashboardCoalescer = createInFlightCoalescer();
+  const exportCoalescer = createInFlightCoalescer();
+  const qrCoalescer = createInFlightCoalescer();
 
   router.post(
     '/login',
@@ -200,37 +214,50 @@ export function createAdminRouter({ config, repo, sseHub }) {
   router.get(
     '/students',
     asyncHandler(async (req, res) => {
-      const [summary, listResult] = await Promise.all([
-        repo.getSummaryStats(),
-        repo.queryStudents({
-          search: req.query.search,
-          branch: req.query.branch,
-          section: req.query.section,
-          sortBy: req.query.sortBy,
-          sortOrder: req.query.sortOrder,
-          page: req.query.page,
-          limit: req.query.limit,
-        }),
-      ]);
+      const queryParams = {
+        search: req.query.search || '',
+        branch: req.query.branch || 'ALL',
+        section: req.query.section || 'ALL',
+        sortBy: req.query.sortBy || 'serial_number',
+        sortOrder: req.query.sortOrder || 'desc',
+        page: req.query.page || '1',
+        limit: req.query.limit ?? '10',
+      };
+      const cacheKey = JSON.stringify(queryParams);
+      const cached = dashboardCache.get(cacheKey);
+      if (cached) {
+        return res.json(cached);
+      }
 
-      return res.json({
-        stats: {
-          totalStudents: summary.totalStudents,
-          cseStudents: summary.cseStudents,
-          aimlStudents: summary.aimlStudents,
-          otherBranchStudents: summary.otherBranchStudents,
-        },
-        pendingCount: summary.pendingCount,
-        students: listResult.students,
-        pagination: listResult.pagination,
-        excelSync: {
-          storageMode: repo.storageMode || 'supabase',
-          ephemeralStorage: false,
-          pendingSync: false,
-          lastError: null,
-          recordCount: summary.totalStudents,
-        },
+      const payload = await dashboardCoalescer.run(cacheKey, async () => {
+        const [summary, listResult] = await Promise.all([
+          repo.getSummaryStats(),
+          repo.queryStudents(queryParams),
+        ]);
+
+        const responsePayload = {
+          stats: {
+            totalStudents: summary.totalStudents,
+            cseStudents: summary.cseStudents,
+            aimlStudents: summary.aimlStudents,
+            otherBranchStudents: summary.otherBranchStudents,
+          },
+          pendingCount: summary.pendingCount,
+          students: listResult.students,
+          pagination: listResult.pagination,
+          excelSync: {
+            storageMode: repo.storageMode || 'supabase',
+            ephemeralStorage: false,
+            pendingSync: false,
+            lastError: null,
+            recordCount: summary.totalStudents,
+          },
+        };
+        dashboardCache.set(cacheKey, responsePayload, 1500);
+        return responsePayload;
       });
+
+      return res.json(payload);
     })
   );
 
@@ -255,8 +282,15 @@ export function createAdminRouter({ config, repo, sseHub }) {
   });
 
   async function sendWorkbookDownload(res) {
-    const students = await repo.fetchAllStudentsForExport();
-    const buffer = await buildStudentsWorkbookBuffer(students);
+    let buffer = exportCache.get('xlsx');
+    if (!buffer) {
+      buffer = await exportCoalescer.run('xlsx', async () => {
+        const students = await repo.fetchAllStudentsForExport();
+        const built = await buildStudentsWorkbookBuffer(students);
+        exportCache.set('xlsx', built, 3000);
+        return built;
+      });
+    }
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -277,8 +311,15 @@ export function createAdminRouter({ config, repo, sseHub }) {
     '/excel/download',
     asyncHandler(async (req, res) => {
       if (String(req.query.format).toLowerCase() === 'csv') {
-        const students = await repo.fetchAllStudentsForExport();
-        const csv = buildCsvContent(students);
+        let csv = exportCache.get('csv');
+        if (!csv) {
+          csv = await exportCoalescer.run('csv', async () => {
+            const students = await repo.fetchAllStudentsForExport();
+            const built = buildCsvContent(students);
+            exportCache.set('csv', built, 3000);
+            return built;
+          });
+        }
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', 'attachment; filename="nxgen-students.csv"');
         res.setHeader('Cache-Control', 'no-store');
@@ -292,12 +333,21 @@ export function createAdminRouter({ config, repo, sseHub }) {
     '/qr',
     asyncHandler(async (req, res) => {
       const url = await resolvePortalUrl(req, config, repo);
-      const dataUrl = await generateQrDataUrl(url, 320);
-      return res.json({
-        url,
-        dataUrl,
-        isLocalhost: isLocalhostUrl(url),
-      });
+      const cacheKey = `dataurl:${url}`;
+      let payload = qrCache.get(cacheKey);
+      if (!payload) {
+        payload = await qrCoalescer.run(cacheKey, async () => {
+          const dataUrl = await generateQrDataUrl(url, 320);
+          const result = {
+            url,
+            dataUrl,
+            isLocalhost: isLocalhostUrl(url),
+          };
+          qrCache.set(cacheKey, result, 30000);
+          return result;
+        });
+      }
+      return res.json(payload);
     })
   );
 
@@ -311,13 +361,16 @@ export function createAdminRouter({ config, repo, sseHub }) {
       }
 
       await repo.setSetting(PORTAL_URL_SETTING_KEY, check.url, req.admin.email);
+      qrCache.clear();
       const dataUrl = await generateQrDataUrl(check.url, 320);
-
-      return res.json({
+      const result = {
         url: check.url,
         dataUrl,
         isLocalhost: isLocalhostUrl(check.url),
-      });
+      };
+      qrCache.set(`dataurl:${check.url}`, result, 30000);
+
+      return res.json(result);
     })
   );
 
@@ -325,7 +378,15 @@ export function createAdminRouter({ config, repo, sseHub }) {
     '/qr/download',
     asyncHandler(async (req, res) => {
       const url = await resolvePortalUrl(req, config, repo);
-      const pngBuffer = await generateQrPngBuffer(url, 512);
+      const cacheKey = `png:${url}`;
+      let pngBuffer = qrCache.get(cacheKey);
+      if (!pngBuffer) {
+        pngBuffer = await qrCoalescer.run(cacheKey, async () => {
+          const built = await generateQrPngBuffer(url, 512);
+          qrCache.set(cacheKey, built, 30000);
+          return built;
+        });
+      }
       res.setHeader('Content-Type', 'image/png');
       res.setHeader('Content-Disposition', 'attachment; filename="nxgen-registration-qr.png"');
       res.setHeader('Cache-Control', 'no-store');
@@ -393,6 +454,14 @@ export function createAdminRouter({ config, repo, sseHub }) {
         );
       }
 
+      statusCache.set(
+        passToken,
+        { status: 'accepted', serialNumber: result.student?.serial_number ?? null },
+        60000
+      );
+      dashboardCache.clear();
+      exportCache.clear();
+
       sseHub.broadcast('student_registered', {
         serialNumber: result.student?.serial_number,
         rollNumber: result.student?.roll_number,
@@ -423,6 +492,9 @@ export function createAdminRouter({ config, repo, sseHub }) {
         }
         throw new AppError(409, result?.error || 'Unable to decline student pass.', { code });
       }
+
+      statusCache.set(passToken, { status: 'rejected', serialNumber: null }, 60000);
+      dashboardCache.clear();
 
       return res.json({
         ok: true,

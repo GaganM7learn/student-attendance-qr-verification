@@ -5,6 +5,7 @@
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- 1. Host / Admin Accounts (30 host accounts)
 CREATE TABLE IF NOT EXISTS public.host_accounts (
@@ -40,6 +41,16 @@ CREATE INDEX IF NOT EXISTS idx_students_serial_desc
   ON public.students (serial_number DESC);
 CREATE INDEX IF NOT EXISTS idx_students_roll_number
   ON public.students (roll_number);
+
+-- Fast trigram indexes for concurrent dashboard ILIKE search at 100k+ rows
+CREATE INDEX IF NOT EXISTS idx_students_full_name_trgm
+  ON public.students USING gin (full_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_students_roll_number_trgm
+  ON public.students USING gin (roll_number gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_students_email_trgm
+  ON public.students USING gin (email gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_students_accepted_by_trgm
+  ON public.students USING gin (accepted_by gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_students_branch
   ON public.students (branch);
 CREATE INDEX IF NOT EXISTS idx_students_section
@@ -311,6 +322,3 @@ BEGIN
   END LOOP;
 END
 $$;
-
-CREATE INDEX IF NOT EXISTS idx_students_roll_number
-  ON public.students (roll_number);

@@ -50,7 +50,7 @@ export function parseAndVerifyStudentQrPayload(rawQrData, qrSecret) {
   return { valid: true, passToken };
 }
 
-export async function generateQrDataUrl(text, width = 360) {
+export async function generateQrDataUrl(text, width = 256) {
   return QRCode.toDataURL(text, {
     errorCorrectionLevel: 'M',
     margin: 2,
