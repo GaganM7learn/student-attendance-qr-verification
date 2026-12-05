@@ -1,0 +1,145 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-main: #0d1117;
+    --bg-secondary: #111820;
+    --emerald-neon: #10b981;
+    --lime-bright: #a3e635;
+    --bg-card: #161f29;
+    --text-primary: #f0fdf4;
+    --text-secondary: #94a3b8;
+    --border-emerald: rgba(16, 185, 129, 0.2);
+  }
+
+  html,
+  body {
+    background-color: #0d1117;
+    background-image:
+      radial-gradient(circle at 50% 0%, rgba(16, 185, 129, 0.14), transparent 55%),
+      radial-gradient(circle at 85% 88%, rgba(163, 230, 53, 0.06), transparent 45%);
+    background-attachment: fixed;
+    color: #f0fdf4;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    min-height: 100%;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: rgba(16, 185, 129, 0.18);
+  }
+}
+
+.font-display {
+  font-family: 'Orbitron', 'Plus Jakarta Sans', sans-serif;
+}
+
+.font-mono-code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.cyber-card {
+  background: linear-gradient(
+    165deg,
+    rgba(22, 31, 41, 0.86) 0%,
+    rgba(17, 24, 32, 0.84) 100%
+  );
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(16, 185, 129, 0.24);
+  border-top-color: rgba(16, 185, 129, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(240, 253, 244, 0.08),
+    0 24px 60px -16px rgba(0, 0, 0, 0.78),
+    0 0 42px -14px rgba(16, 185, 129, 0.2);
+}
+
+.cyber-card-subtle {
+  background: rgba(17, 24, 32, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(16, 185, 129, 0.2);
+}
+
+.emerald-glow-btn {
+  background: linear-gradient(135deg, #10b981 0%, #34d399 100%);
+  color: #052e16;
+  box-shadow:
+    0 0 22px rgba(16, 185, 129, 0.38),
+    inset 0 1px 0 rgba(240, 253, 244, 0.35);
+  transition: all 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.emerald-glow-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #34d399 0%, #a3e635 100%);
+  box-shadow:
+    0 0 30px rgba(16, 185, 129, 0.6),
+    0 0 14px rgba(163, 230, 53, 0.4);
+  transform: translateY(-1px);
+}
+
+.emerald-glow-btn:active:not(:disabled) {
+  transform: scale(0.98) translateY(0);
+}
+
+/* Heading scale ensuring Heading 2 is strictly half the computed font-size of Heading 1 across all phone & desktop screens */
+.nxgen-title-group {
+  --nxgen-h1-size: clamp(2.4rem, 7.2vw, 4.35rem);
+}
+
+.nxgen-h1 {
+  font-size: var(--nxgen-h1-size);
+  line-height: 1.08;
+}
+
+.nxgen-h2 {
+  font-size: calc(var(--nxgen-h1-size) / 2);
+  line-height: 1.25;
+}
+
+/* Custom dark select styling */
+select.cyber-select option {
+  background-color: #111820;
+  color: #f0fdf4;
+}
+
+/* Scrollbar polish */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0d1117;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(16, 185, 129, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(16, 185, 129, 0.5);
+}
+
+/* Print layout for QR Code Poster */
+@media print {
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-poster {
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 92vh;
+    padding: 2rem;
+    text-align: center;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}
