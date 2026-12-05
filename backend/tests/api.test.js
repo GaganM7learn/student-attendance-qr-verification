@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import ExcelJS from 'exceljs';
+import { createVercelHandler } from '../../api/index.js';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config/env.js';
 import { DEFAULT_HOST_ACCOUNTS, hashPassword } from '../src/config/hosts.js';
@@ -735,5 +736,75 @@ test('Local preview repository persists host logins, pending passes, and accepte
     assert.equal(exported[0].roll_number, '24LOC01');
   } finally {
     if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+  }
+});
+
+test('Vercel api/index.js handler routes rewritten POST/GET URLs and pre-parsed bodies without HTTP 405', async () => {
+  const config = loadConfig({
+    nodeEnv: 'test',
+    supabaseUrl: 'https://kiqardymrpgqogusofgq.supabase.co',
+    supabaseServiceRoleKey: 'test-service-key',
+    sessionSecret: 'test-session-secret-that-is-very-secure-1234',
+    qrSigningSecret: 'test-qr-secret-that-is-very-secure-5678',
+    csrfSecret: 'test-csrf-secret-that-is-very-secure-9012',
+  });
+  const repo = await createInMemoryRepository();
+  const { app, sseHub } = createApp({ config, repo });
+  const handler = createVercelHandler({ app });
+
+  // Simulate Vercel rewrite + @vercel/node pre-parsed req.body on POST
+  const vercelSimServer = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (raw && req.headers['content-type']?.includes('application/json')) {
+        req.body = JSON.parse(raw);
+      }
+      handler(req, res);
+    });
+  });
+
+  await new Promise((resolve) => vercelSimServer.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${vercelSimServer.address().port}`;
+
+  try {
+    const postRes = await fetch(`${baseUrl}/api/index.js?__nxgen_path=registrations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: 'Vercel Check',
+        rollNumber: '53',
+        email: 'vercel@nxgen.edu',
+        section: 'A',
+        branch: 'CSD',
+      }),
+    });
+    assert.equal(postRes.status, 201);
+    const postJson = await postRes.json();
+    assert.equal(postJson.registration.rollNumber, '53');
+    assert.equal(postJson.registration.branch, 'CSD');
+
+    const loginRes = await fetch(`${baseUrl}/api/index.js?__nxgen_path=admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'host1@nxgen.edu',
+        password: 'NxgenHost01@2026',
+      }),
+    });
+    assert.equal(loginRes.status, 200);
+    const cookie = loginRes.headers.getSetCookie()[0].split(';')[0];
+
+    const listRes = await fetch(
+      `${baseUrl}/api/index.js?__nxgen_path=admin/students&search=53&limit=10`,
+      { headers: { Cookie: cookie } }
+    );
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.pagination.limit, 10);
+  } finally {
+    sseHub.closeAll();
+    await new Promise((resolve) => vercelSimServer.close(resolve));
   }
 });
